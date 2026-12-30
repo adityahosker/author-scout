@@ -34,6 +34,7 @@ discovery:
 
 api:
   wikidata_endpoint: "https://query-next.wikidata.org/sparql"
+  openlibrary_base_url: "https://openlibrary.org"
   timeout_seconds: 65
   max_retries: 3
   request_delay_seconds: 2
