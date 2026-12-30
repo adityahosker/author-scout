@@ -1,0 +1,43 @@
+project:
+  name: "Author Scout"
+  version: "0.1.0"
+
+markets:
+  france:
+    country: "France"
+    country_id: "Q142"
+    language: "French"
+    language_id: "Q150"
+    locale: "fr-FR"
+
+  germany:
+    country: "Germany"
+    country_id: "Q183"
+    language: "German"
+    language_id: "Q188"
+    locale: "de-DE"
+
+  mexico:
+    country: "Mexico"
+    country_id: "Q96"
+    language: "Spanish"
+    language_id: "Q1321"
+    locale: "es-MX"
+
+discovery:
+  authors_per_market: 50
+
+api:
+  timeout_seconds: 30
+  max_retries: 3
+  request_delay_seconds: 2
+
+paths:
+  raw: "data/raw"
+  processed: "data/processed"
+  cache: "data/cache"
+  database: "data/authors.db"
+
+outreach:
+  automatic_sending: false
+  human_approval_required: true
