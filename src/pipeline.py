@@ -1,96 +1,201 @@
-from pathlib import Path
-import sys
+import logging
+import time
 
+from pathlib import Path
+
+import requests
 import yaml
+
 from dotenv import load_dotenv
 
+from wikidata import discover_authors, save_json
 
-# Find the project's root directory
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
-# Define the configuration file location
 CONFIG_PATH = ROOT_DIR / "config.yaml"
 
 
-def load_config() -> dict:
-    """Load project settings from the YAML file."""
+# Configure application logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    datefmt="%H:%M:%S"
+)
 
-    with CONFIG_PATH.open("r", encoding="utf-8") as file:
+
+logger = logging.getLogger(__name__)
+
+
+def load_config() -> dict:
+    """Read project configuration."""
+
+    with CONFIG_PATH.open(
+        "r",
+        encoding="utf-8"
+    ) as file:
+
         config = yaml.safe_load(file)
 
     if not isinstance(config, dict):
-        raise ValueError("Configuration must contain a YAML mapping.")
+        raise ValueError(
+            "Configuration must contain a YAML mapping."
+        )
 
     return config
 
 
 def create_directories(config: dict) -> None:
-    """Create required data folders if they do not exist."""
+    """Create required data directories."""
 
     for folder in ["raw", "processed", "cache"]:
+
         directory = ROOT_DIR / config["paths"][folder]
 
-        directory.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(
+            parents=True,
+            exist_ok=True
+        )
 
 
 def main() -> None:
-    """Run the Author Scout pipeline."""
+    """Run Author Scout discovery pipeline."""
 
-    # Load private environment variables
+    start_time = time.perf_counter()
+
     load_dotenv(ROOT_DIR / ".env")
 
-    # Read project configuration
     config = load_config()
 
-    # Ensure required directories exist
     create_directories(config)
 
-    # Display project details
-    print("=" * 50)
-    print(config["project"]["name"])
-    print("=" * 50)
+    print("=" * 60)
+    print("AUTHOR SCOUT - DISCOVERY PIPELINE")
+    print("=" * 60)
 
-    print(f"Version: {config['project']['version']}")
-    print(f"Python: {sys.version.split()[0]}")
-    print(f"Project root: {ROOT_DIR}")
+    all_authors = []
 
-    print("\nTarget Markets")
-    print("-" * 50)
+    market_summary = {}
 
-    for market in config["markets"].values():
-        country = market["country"]
-        language = market["language"]
-        locale = market["locale"]
+    failed_markets = []
 
-        print(f"{country} | {language} | {locale}")
+    # Discover authors for every configured market
+    for market_key, market in config["markets"].items():
 
-    # Calculate the discovery target
-    number_of_markets = len(config["markets"])
-    authors_per_market = config["discovery"]["authors_per_market"]
+        try:
 
-    total_target = number_of_markets * authors_per_market
+            authors = discover_authors(
+                market_key,
+                config
+            )
 
-    print("\nDiscovery Settings")
-    print("-" * 50)
+            all_authors.extend(authors)
 
-    print(f"Total markets: {number_of_markets}")
-    print(f"Authors per market: {authors_per_market}")
-    print(f"Total target authors: {total_target}")
+            confirmed = sum(
+                author["language_evidence"]
+                == "writing_confirmed"
+                for author in authors
+            )
 
-    print("\nOutreach Settings")
-    print("-" * 50)
+            linked = sum(
+                bool(author["open_library_ids"])
+                for author in authors
+            )
+
+            market_summary[market["country"]] = {
+                "total": len(authors),
+                "confirmed": confirmed,
+                "needs_verification": len(authors) - confirmed,
+                "open_library": linked
+            }
+
+        except (
+            requests.RequestException,
+            ValueError,
+            KeyError,
+            OSError
+        ) as error:
+
+            failed_markets.append(market["country"])
+
+            logger.error(
+                "%s failed: %s",
+                market["country"],
+                error
+            )
+
+    # Count distinct authors across all markets
+    unique_ids = {
+        author["wikidata_id"]
+        for author in all_authors
+    }
+
+    # Display summary
+    print("\n" + "=" * 60)
+    print("DISCOVERY SUMMARY")
+    print("=" * 60)
+
+    for country, stats in market_summary.items():
+
+        print(f"\n{country}")
+
+        print(f"  Authors found       : {stats['total']}")
+
+        print(f"  Writing confirmed   : {stats['confirmed']}")
+
+        print(
+            f"  Needs verification  : "
+            f"{stats['needs_verification']}"
+        )
+
+        print(
+            f"  Open Library linked : "
+            f"{stats['open_library']}"
+        )
+
+    print("\n" + "-" * 60)
+
+    print(f"Total market records  : {len(all_authors)}")
+
+    print(f"Unique Wikidata IDs   : {len(unique_ids)}")
 
     print(
-        f"Automatic sending: "
-        f"{config['outreach']['automatic_sending']}"
+        f"Cross-market repeats  : "
+        f"{len(all_authors) - len(unique_ids)}"
     )
 
-    print(
-        f"Human approval required: "
-        f"{config['outreach']['human_approval_required']}"
+    # Avoid replacing a successful dataset with partial results
+    if failed_markets:
+
+        print(f"Failed markets: {', '.join(failed_markets)}")
+
+        print("Combined dataset was not updated.")
+
+        raise SystemExit(1)
+
+    if not all_authors:
+        raise SystemExit(
+            "No authors returned. Check discovery queries."
+        )
+
+    # Save parsed author records
+    output_path = (
+        ROOT_DIR
+        / config["paths"]["processed"]
+        / "discovered_authors.json"
     )
 
-    print("\nProject setup completed successfully.")
+    save_json(all_authors, output_path)
+
+    elapsed_time = time.perf_counter() - start_time
+
+    print(f"Execution time        : {elapsed_time:.2f} seconds")
+
+    print(f"Output file           : {output_path}")
+
+    print("\nDiscovery completed successfully.")
+
+    print("=" * 60)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 project:
   name: "Author Scout"
-  version: "0.1.0"
+  version: "0.2.0"
 
 markets:
   france:
@@ -9,6 +9,7 @@ markets:
     language: "French"
     language_id: "Q150"
     locale: "fr-FR"
+    label_language: "fr"
 
   germany:
     country: "Germany"
@@ -16,6 +17,7 @@ markets:
     language: "German"
     language_id: "Q188"
     locale: "de-DE"
+    label_language: "de"
 
   mexico:
     country: "Mexico"
@@ -23,14 +25,22 @@ markets:
     language: "Spanish"
     language_id: "Q1321"
     locale: "es-MX"
+    label_language: "es"
 
 discovery:
   authors_per_market: 50
+  novelist_id: "Q6625963"
+  human_id: "Q5"
 
 api:
-  timeout_seconds: 30
+  wikidata_endpoint: "https://query-next.wikidata.org/sparql"
+  timeout_seconds: 65
   max_retries: 3
   request_delay_seconds: 2
+
+cache:
+  enabled: true
+  expiry_hours: 24
 
 paths:
   raw: "data/raw"

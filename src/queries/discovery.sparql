@@ -1,0 +1,74 @@
+SELECT DISTINCT
+    ?author
+    ?authorLabel
+    ?openLibraryID
+    ?languageEvidence
+WHERE {
+
+    {
+        SELECT DISTINCT
+            ?author
+            ?writingMatch
+        WHERE {
+
+            # Identify human novelists
+            ?author wdt:P31 wd:$human_id .
+            ?author wdt:P106 wd:$novelist_id .
+
+            # Target market citizenship
+            ?author wdt:P27 wd:$country_id .
+
+            # Exclude recorded deaths
+            FILTER NOT EXISTS {
+                ?author wdt:P570 ?deathDate .
+            }
+
+            # Check writing language
+            BIND(
+                EXISTS {
+                    ?author wdt:P6886 wd:$language_id .
+                }
+                AS ?writingMatch
+            )
+
+            # Check general language
+            BIND(
+                EXISTS {
+                    ?author wdt:P1412 wd:$language_id .
+                }
+                AS ?generalMatch
+            )
+
+            # Require at least one language signal
+            FILTER(?writingMatch || ?generalMatch)
+        }
+
+        ORDER BY DESC(?writingMatch) ?author
+        LIMIT $limit
+    }
+
+    # Assign language evidence category
+    BIND(
+        IF(
+            ?writingMatch,
+            "writing_confirmed",
+            "needs_verification"
+        )
+        AS ?languageEvidence
+    )
+
+    # Optional Open Library author identifier
+    OPTIONAL {
+        ?author wdt:P648 ?openLibraryID .
+
+        FILTER(
+            REGEX(STR(?openLibraryID), "^OL[0-9]+A$$")
+        )
+    }
+
+    # Retrieve readable names
+    SERVICE wikibase:label {
+        bd:serviceParam wikibase:language "$label_language,en" .
+    }
+}
+ORDER BY DESC(?writingMatch) ?author ?openLibraryID
