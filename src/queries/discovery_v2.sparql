@@ -1,0 +1,63 @@
+SELECT DISTINCT
+    ?author
+    ?authorLabel
+    ?openLibraryID
+    ?languageEvidence
+WHERE {
+
+    # Author must be human
+    ?author wdt:P31 wd:Q5 .
+
+    # Occupation must include novelist
+    ?author wdt:P106 wd:Q6625963 .
+
+    # Mexican citizenship
+    ?author wdt:P27 wd:Q96 .
+
+    # Exclude known deceased authors
+    FILTER NOT EXISTS {
+        ?author wdt:P570 ?deathDate .
+    }
+
+    # Check writing-language evidence
+    BIND(
+        EXISTS {
+            ?author wdt:P6886 wd:Q1321 .
+        }
+        AS ?writingMatch
+    )
+
+    # Check general-language evidence
+    BIND(
+        EXISTS {
+            ?author wdt:P1412 wd:Q1321 .
+        }
+        AS ?generalMatch
+    )
+
+    # Accept either language signal
+    FILTER(?writingMatch || ?generalMatch)
+
+    # Classify language evidence
+    BIND(
+        IF(
+            ?writingMatch,
+            "writing_confirmed",
+            "needs_verification"
+        )
+        AS ?languageEvidence
+    )
+
+    # Retrieve Open Library identifier if available
+    OPTIONAL {
+        ?author wdt:P648 ?openLibraryID .
+        FILTER(REGEX(STR(?openLibraryID), "^OL[0-9]+A$"))
+    }
+
+    # Retrieve readable author names
+    SERVICE wikibase:label {
+        bd:serviceParam wikibase:language "es,en" .
+    }
+}
+ORDER BY DESC(?languageEvidence) ?author
+LIMIT 15

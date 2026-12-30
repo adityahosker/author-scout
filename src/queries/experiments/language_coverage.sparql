@@ -1,0 +1,33 @@
+SELECT
+    ?market
+    (COUNT(DISTINCT ?author) AS ?totalNovelists)
+    (COUNT(DISTINCT ?recordedAuthor) AS ?withWritingLanguage)
+    (COUNT(DISTINCT ?matchedAuthor) AS ?targetWritingLanguage)
+WHERE {
+
+    VALUES (?market ?country ?targetLanguage) {
+        ("France" wd:Q142 wd:Q150)
+        ("Germany" wd:Q183 wd:Q188)
+        ("Mexico" wd:Q96 wd:Q1321)
+    }
+
+    ?author wdt:P31 wd:Q5 .
+    ?author wdt:P106 wd:Q6625963 .
+    ?author wdt:P27 ?country .
+
+    FILTER NOT EXISTS {
+        ?author wdt:P570 ?deathDate .
+    }
+
+    OPTIONAL {
+        ?author wdt:P6886 ?anyLanguage .
+        BIND(?author AS ?recordedAuthor)
+    }
+
+    OPTIONAL {
+        ?author wdt:P6886 ?targetLanguage .
+        BIND(?author AS ?matchedAuthor)
+    }
+}
+GROUP BY ?market
+ORDER BY ?market

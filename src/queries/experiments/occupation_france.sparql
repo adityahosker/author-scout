@@ -1,0 +1,16 @@
+SELECT (COUNT(DISTINCT ?author) AS ?totalCandidates)
+WHERE {
+
+    VALUES ?occupation {
+        wd:Q6625963
+        wd:Q36180
+    }
+
+    ?author wdt:P27 wd:Q142 .
+    ?author wdt:P106 ?occupation .
+    ?author wdt:P31 wd:Q5 .
+
+    FILTER NOT EXISTS {
+        ?author wdt:P570 ?deathDate .
+    }
+}
