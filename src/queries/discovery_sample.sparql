@@ -1,0 +1,23 @@
+SELECT DISTINCT
+    ?author
+    ?authorLabel
+    ?openLibraryID
+WHERE {
+    ?author wdt:P31 wd:Q5 .
+    ?author wdt:P106 wd:Q6625963 .
+    ?author wdt:P27 wd:Q142 .
+    ?author wdt:P6886 wd:Q150 .
+
+    FILTER NOT EXISTS {
+        ?author wdt:P570 ?deathDate .
+    }
+
+    OPTIONAL {
+        ?author wdt:P648 ?openLibraryID .
+    }
+
+    SERVICE wikibase:label {
+        bd:serviceParam wikibase:language "en,fr" .
+    }
+}
+LIMIT 10

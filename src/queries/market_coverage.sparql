@@ -1,0 +1,30 @@
+SELECT
+    ?market
+    (COUNT(DISTINCT ?author) AS ?totalAuthors)
+    (COUNT(DISTINCT ?linkedAuthor) AS ?authorsWithOpenLibrary)
+WHERE {
+    VALUES (?market ?country ?language) {
+        ("France" wd:Q142 wd:Q150)
+        ("Germany" wd:Q183 wd:Q188)
+        ("Mexico" wd:Q96 wd:Q1321)
+    }
+
+    ?author wdt:P31 wd:Q5 .
+    ?author wdt:P106 wd:Q6625963 .
+    ?author wdt:P27 ?country .
+    ?author wdt:P6886 ?language .
+
+    FILTER NOT EXISTS {
+        ?author wdt:P570 ?deathDate .
+    }
+
+    OPTIONAL {
+        ?author wdt:P648 ?openLibraryID .
+
+        FILTER(REGEX(STR(?openLibraryID), "^OL[0-9]+A$"))
+
+        BIND(?author AS ?linkedAuthor)
+    }
+}
+GROUP BY ?market
+ORDER BY ?market
