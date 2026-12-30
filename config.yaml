@@ -32,6 +32,9 @@ discovery:
   novelist_id: "Q6625963"
   human_id: "Q5"
 
+enrichment:
+  per_market: 2
+
 api:
   wikidata_endpoint: "https://query-next.wikidata.org/sparql"
   openlibrary_base_url: "https://openlibrary.org"

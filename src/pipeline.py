@@ -1,201 +1,162 @@
+"""Author Scout, Step 2C.3. Run from the project root: python src/pipeline.py"""
+import hashlib
+import json
 import logging
 import time
-
+from collections import Counter
 from pathlib import Path
 
 import requests
 import yaml
-
 from dotenv import load_dotenv
 
-from wikidata import discover_authors, save_json
+import openlibrary as ol
+from wikidata import discover_authors
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+def discover(config, folder):
+    """Publish the discovery snapshot only after every market succeeds."""
+    rows = []
+    for key in config["markets"]:
+        group = discover_authors(key, config)
+        if not group:
+            raise ValueError(f"No discovery records for {key}. Check the query.")
+        rows.extend(group)
 
-CONFIG_PATH = ROOT_DIR / "config.yaml"
-
-
-# Configure application logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s",
-    datefmt="%H:%M:%S"
-)
-
-
-logger = logging.getLogger(__name__)
-
-
-def load_config() -> dict:
-    """Read project configuration."""
-
-    with CONFIG_PATH.open(
-        "r",
-        encoding="utf-8"
-    ) as file:
-
-        config = yaml.safe_load(file)
-
-    if not isinstance(config, dict):
-        raise ValueError(
-            "Configuration must contain a YAML mapping."
-        )
-
-    return config
+    # An author can belong to multiple markets. Preserve both market records.
+    keys = {(a["market"], a["wikidata_id"]) for a in rows}
+    if len(keys) != len(rows):
+        raise ValueError("Duplicate author within a market. Check discovery.")
+    ol.save_json(folder / "discovered_authors.json", rows)
+    print(f"Discovery: {len(rows)} records | {len({a['wikidata_id'] for a in rows})} unique IDs")
+    return rows
 
 
-def create_directories(config: dict) -> None:
-    """Create required data directories."""
+def choose(rows, config):
+    """Pick the same linked/unlinked pair as the pilot, then alternate by ID status."""
+    limit = config["enrichment"]["per_market"]
+    if type(limit) is not int or limit < 0:
+        raise ValueError("enrichment.per_market must be a non-negative integer")
+    chosen = set()
+    for market in config["markets"].values():
+        country = market["country"]
+        pools = []
+        for count, preferred in [(1, "Q3118678"), (0, "Q110397426")]:
+            ids = [a["wikidata_id"] for a in rows if a["market"] == country
+                   and len(a["open_library_ids"]) == count]
+            pools.append(sorted(ids, key=lambda q: (q != preferred, q)))
+        # Multiple existing IDs need human review before automatic lookup.
+        ordered = []
+        for i in range(max(map(len, pools))):
+            ordered.extend(pool[i] for pool in pools if i < len(pool))
+        chosen.update((country, q) for q in ordered[:limit])
+    return chosen
 
-    for folder in ["raw", "processed", "cache"]:
 
-        directory = ROOT_DIR / config["paths"][folder]
-
-        directory.mkdir(
-            parents=True,
-            exist_ok=True
-        )
+def checkpoint(author, config):
+    """A changed discovery record or endpoint must not reuse an old match."""
+    signature = ["ol-match-v1", config["api"]["openlibrary_base_url"], author]
+    key = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
+    return ROOT / config["paths"]["cache"] / "matches" / f"{key}.json"
 
 
-def main() -> None:
-    """Run Author Scout discovery pipeline."""
+def resume(path, config):
+    policy = config["cache"]
+    if not policy["enabled"] or not path.exists():
+        return None
+    if time.time() - path.stat().st_mtime >= policy["expiry_hours"] * 3600:
+        return None
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(saved, dict) and saved.get("identity_match_status"):
+            return saved
+    except ValueError:
+        logging.warning("Invalid checkpoint. Rebuilding.")
+    return None
 
-    start_time = time.perf_counter()
 
-    load_dotenv(ROOT_DIR / ".env")
+def enrich(rows, config):
+    selected = choose(rows, config)
+    print(f"Selected for enrichment: {len(selected)}")
+    client = None
+    output = []
+    reused = 0
+    stopped = False
+    try:
+        for author in rows:
+            key = author["market"], author["wikidata_id"]
+            # A missing count stays unknown. Discovery and identity are separate.
+            row = {**author, "enrichment_status": "not_selected",
+                   "identity_match_status": None, "works": [],
+                   "catalogued_work_count": None, "engagement": None}
+            if key in selected:
+                path = checkpoint(author, config)
+                saved = resume(path, config)
+                if saved is not None:
+                    row = saved
+                    reused += 1
+                elif stopped:
+                    row["enrichment_status"] = "deferred"
+                else:
+                    try:
+                        if client is None:
+                            client = ol.Client(config)
+                        row = ol.enrich_author(author, client)
+                    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as err:
+                        response = getattr(err, "response", None)
+                        code = getattr(response, "status_code", None)
+                        row["enrichment_status"] = "error"
+                        row["error_type"] = type(err).__name__
+                        row["http_status"] = code
+                        print(f"Lookup failed for {key}: {type(err).__name__} HTTP={code}")
+                        if code == 429:
+                            print("Retry-After:", response.headers.get("Retry-After", "unspecified"))
+                        # Stop requesting on service errors. Still load valid checkpoints.
+                        stopped = code != 404
+                    else:
+                        row["enrichment_status"] = "checked"
+                        if config["cache"]["enabled"]:
+                            ol.save_json(path, row)
+            output.append(row)
+    finally:
+        if client is not None:
+            client.session.close()
+    print(f"Checkpoints reused={reused} | Open Library network lookups={client.fetches if client else 0}"
+          f" | Open Library HTTP cache hits={client.hits if client else 0}")
+    return output
 
-    config = load_config()
 
-    create_directories(config)
+def report(rows, config):
+    for market in config["markets"].values():
+        name = market["country"]
+        group = [r for r in rows if r["market"] == name]
+        states = Counter(r["enrichment_status"] for r in group)
+        matches = Counter(r["identity_match_status"] for r in group
+                          if r["enrichment_status"] == "checked")
+        print(f"{name} ({len(group)}) | {dict(states)} | {dict(matches)}")
+    ratings = sum((r.get("engagement") or {}).get("ratings_count") is not None for r in rows)
+    print(f"Rows with a recorded rating count: {ratings}/{len(rows)}")
 
-    print("=" * 60)
-    print("AUTHOR SCOUT - DISCOVERY PIPELINE")
-    print("=" * 60)
 
-    all_authors = []
-
-    market_summary = {}
-
-    failed_markets = []
-
-    # Discover authors for every configured market
-    for market_key, market in config["markets"].items():
-
-        try:
-
-            authors = discover_authors(
-                market_key,
-                config
-            )
-
-            all_authors.extend(authors)
-
-            confirmed = sum(
-                author["language_evidence"]
-                == "writing_confirmed"
-                for author in authors
-            )
-
-            linked = sum(
-                bool(author["open_library_ids"])
-                for author in authors
-            )
-
-            market_summary[market["country"]] = {
-                "total": len(authors),
-                "confirmed": confirmed,
-                "needs_verification": len(authors) - confirmed,
-                "open_library": linked
-            }
-
-        except (
-            requests.RequestException,
-            ValueError,
-            KeyError,
-            OSError
-        ) as error:
-
-            failed_markets.append(market["country"])
-
-            logger.error(
-                "%s failed: %s",
-                market["country"],
-                error
-            )
-
-    # Count distinct authors across all markets
-    unique_ids = {
-        author["wikidata_id"]
-        for author in all_authors
-    }
-
-    # Display summary
-    print("\n" + "=" * 60)
-    print("DISCOVERY SUMMARY")
-    print("=" * 60)
-
-    for country, stats in market_summary.items():
-
-        print(f"\n{country}")
-
-        print(f"  Authors found       : {stats['total']}")
-
-        print(f"  Writing confirmed   : {stats['confirmed']}")
-
-        print(
-            f"  Needs verification  : "
-            f"{stats['needs_verification']}"
-        )
-
-        print(
-            f"  Open Library linked : "
-            f"{stats['open_library']}"
-        )
-
-    print("\n" + "-" * 60)
-
-    print(f"Total market records  : {len(all_authors)}")
-
-    print(f"Unique Wikidata IDs   : {len(unique_ids)}")
-
-    print(
-        f"Cross-market repeats  : "
-        f"{len(all_authors) - len(unique_ids)}"
-    )
-
-    # Avoid replacing a successful dataset with partial results
-    if failed_markets:
-
-        print(f"Failed markets: {', '.join(failed_markets)}")
-
-        print("Combined dataset was not updated.")
-
-        raise SystemExit(1)
-
-    if not all_authors:
-        raise SystemExit(
-            "No authors returned. Check discovery queries."
-        )
-
-    # Save parsed author records
-    output_path = (
-        ROOT_DIR
-        / config["paths"]["processed"]
-        / "discovered_authors.json"
-    )
-
-    save_json(all_authors, output_path)
-
-    elapsed_time = time.perf_counter() - start_time
-
-    print(f"Execution time        : {elapsed_time:.2f} seconds")
-
-    print(f"Output file           : {output_path}")
-
-    print("\nDiscovery completed successfully.")
-
-    print("=" * 60)
+def main():
+    start = time.perf_counter()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
+    load_dotenv(ROOT / ".env")
+    config = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8-sig"))
+    for key in ("raw", "processed", "cache"):
+        (ROOT / config["paths"][key]).mkdir(parents=True, exist_ok=True)
+    folder = ROOT / config["paths"]["processed"]
+    rows = discover(config, folder)
+    combined = enrich(rows, config)
+    report(combined, config)
+    partial = any(r["enrichment_status"] in ("error", "deferred") for r in combined)
+    destination = folder / ("authors_partial.json" if partial else "authors_enriched.json")
+    ol.save_json(destination, combined)
+    print(f"Saved {len(combined)} rows to {destination} in {time.perf_counter()-start:.2f}s")
+    if partial:
+        raise SystemExit("Partial run. Last successful combined file preserved. Resolve the error and rerun.")
 
 
 if __name__ == "__main__":
