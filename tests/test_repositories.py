@@ -8,7 +8,7 @@ from src.database.repositories import (counts, discard_unreviewed_draft, get_aut
 
 def lead(qid="Q1", name="Demo"):
     evidence = dict(wikidata_id=qid, market="Mexico", locale="es-MX",
-                    language_evidence="needs_verification", source_url="https://example.org/"+qid,
+                    language_evidence="needs_verification", source_url="https://www.wikidata.org/wiki/"+qid,
                     enrichment_status="not_selected", works=[], engagement=None, status="found")
     return dict(wikidata_id=qid, author_name=name, markets=["Mexico"], name_variants=[],
                 review_reasons=[], status="found", evidence=[evidence])
@@ -32,7 +32,7 @@ class RepositoryTests(unittest.TestCase):
         result = self.load(row)
         self.assertEqual(result["evidence_reused"], 1)
         with self.factory() as s:
-            self.assertEqual(counts(s), dict(authors=1, author_markets=1, evidence=1, drafts=0))
+            self.assertEqual(counts(s), dict(authors=1, author_markets=1, evidence=1, drafts=0, evidence_events=1))
 
     def test_protect_human_decisions(self):
         self.load(lead())

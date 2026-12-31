@@ -72,3 +72,12 @@ class Draft(Base):
         CheckConstraint("review_status IN ('pending','approved','rejected')",
                         name="ck_draft_review"),
     )
+
+
+class EvidenceEvent(Base):
+    """Append a reference only when the imported snapshot changes for a market."""
+    __tablename__ = "evidence_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("evidence.id"), index=True)
+    # UTC ISO 8601 string: time of import, not the time of the API observation.
+    imported_at_utc: Mapped[str] = mapped_column(String(40))

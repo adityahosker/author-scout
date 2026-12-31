@@ -14,6 +14,7 @@ def main():
     config = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8-sig"))
     path = ROOT / config["paths"]["processed"] / "authors_clean.json"
     leads = json.loads(path.read_text(encoding="utf-8-sig"))
+    locales = {m["country"]: m["locale"] for m in config["markets"].values()}
     engine = build_engine()
     try:
         if engine.dialect.name != "sqlite" or engine.url.database in (None, "", ":memory:"):
@@ -26,7 +27,7 @@ def main():
         # One transaction for the entire batch. Any exception rolls it back.
         with factory.begin() as session:
             before = counts(session)
-            stats = import_leads(session, leads)
+            stats = import_leads(session, leads, market_locales=locales)
             after = counts(session)
             markets = market_counts(session)
         print("COMMITTED")
