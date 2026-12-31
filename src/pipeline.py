@@ -63,7 +63,7 @@ def checkpoint(author, config):
     return ROOT / config["paths"]["cache"] / "matches" / f"{key}.json"
 
 
-def resume(path, config):
+def resume(path, config, author):
     policy = config["cache"]
     if not policy["enabled"] or not path.exists():
         return None
@@ -71,8 +71,21 @@ def resume(path, config):
         return None
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(saved, dict) and saved.get("identity_match_status"):
-            return saved
+        # Reject misplaced or partially written checkpoints before reusing them.
+        if not isinstance(saved, dict) or saved.get("enrichment_status") != "checked":
+            return None
+        if not all(k in saved and saved[k] == v for k, v in author.items()):
+            return None
+        status = saved.get("identity_match_status")
+        if status not in ("verified_cross_id", "direct_id_only", "candidate_match",
+                          "ambiguous", "conflicting_id", "unmatched"):
+            return None
+        if status == "verified_cross_id":
+            if saved.get("reverse_wikidata_id") != author["wikidata_id"]:
+                return None
+        elif saved.get("works") or saved.get("engagement") is not None:
+            return None
+        return saved
     except ValueError:
         logging.warning("Invalid checkpoint. Rebuilding.")
     return None
@@ -94,7 +107,7 @@ def enrich(rows, config):
                    "catalogued_work_count": None, "engagement": None}
             if key in selected:
                 path = checkpoint(author, config)
-                saved = resume(path, config)
+                saved = resume(path, config, author)
                 if saved is not None:
                     row = saved
                     reused += 1
