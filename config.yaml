@@ -33,7 +33,7 @@ discovery:
   human_id: "Q5"
 
 enrichment:
-  per_market: 2
+  per_market: 6
 
 api:
   wikidata_endpoint: "https://query-next.wikidata.org/sparql"
