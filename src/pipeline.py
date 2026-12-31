@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import openlibrary as ol
 from wikidata import discover_authors
 from cleaning import run_cleaning
+from baseline import publish as publish_baseline
 from database.import_leads import persist_leads
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -182,6 +183,7 @@ def main():
 
     print("STARTING DATABASE IMPORT")
     stats = persist_leads(leads, config)
+    publish_baseline(leads, folder)
     print(f"Pipeline completed in {time.perf_counter()-start:.2f}s")
     return stats
 
