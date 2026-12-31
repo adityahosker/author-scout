@@ -50,7 +50,7 @@ paths:
   raw: "data/raw"
   processed: "data/processed"
   cache: "data/cache"
-  database: "data/authors.db"
+  
 
 outreach:
   automatic_sending: false
