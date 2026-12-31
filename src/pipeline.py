@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 
 import openlibrary as ol
 from wikidata import discover_authors
+from cleaning import run_cleaning
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -157,7 +158,12 @@ def main():
     print(f"Saved {len(combined)} rows to {destination} in {time.perf_counter()-start:.2f}s")
     if partial:
         raise SystemExit("Partial run. Last successful combined file preserved. Resolve the error and rerun.")
+    
+    print("\n" + "=" * 60)
+    print("STARTING DATA CLEANING")
+    print("=" * 60)
 
+    run_cleaning(folder)
 
 if __name__ == "__main__":
     main()
