@@ -18,6 +18,7 @@ with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "src")
     import pipeline as pipe
     import wikidata as wd
     import openlibrary as ol
+    from database import __main__ as schema, import_leads as importer, connection
 
 
 def reply(body, status=200, headers=None):
@@ -72,6 +73,12 @@ class Offline(unittest.TestCase):
         (self.root / "config.yaml").write_text(json.dumps(self.config), encoding="utf-8")
         self.folder = self.root / "processed"
         self.folder.mkdir()
+        # Isolate even the database entry points from .env and developer data.
+        self.db = self.root / "test.db"
+        self.enterContext(patch.object(connection, "load_dotenv"))
+        self.enterContext(patch.object(connection, "ROOT", self.root))
+        self.enterContext(patch.object(importer, "ROOT", self.root))
+        self.enterContext(patch.dict(os.environ, {"DATABASE_URL": "sqlite:///test.db"}))
         self.client = ol.Client(self.config)
         self.addCleanup(self.client.session.close)
 
@@ -189,6 +196,7 @@ class Offline(unittest.TestCase):
         self.assertEqual(self.http.call_count, 1)
 
     def test_timeout_preserves_output_then_resumes_without_duplicate_calls(self):
+        schema.main()
         path = self.folder / "authors_enriched.json"
         path.write_bytes(b"old")
         self.http.side_effect = [reply(response(binding(), binding("Q2"), binding("Q3"))),
@@ -199,6 +207,7 @@ class Offline(unittest.TestCase):
         partial = json.loads((self.folder / "authors_partial.json").read_text(encoding="utf-8"))
         self.assertEqual([r["enrichment_status"] for r in partial], ["checked","error","deferred"])
         self.assertFalse((self.folder / "authors_clean.json").exists())
+        self.assertEqual(self.rows("SELECT count(*) FROM authors"), [(0,)])
         self.http.reset_mock()
         self.http.side_effect = [reply({"docs":[]}), reply({"docs":[]})]
         pipe.main()
@@ -206,7 +215,10 @@ class Offline(unittest.TestCase):
         final = json.loads((self.folder / "authors_clean.json").read_text(encoding="utf-8"))
         self.assertEqual([r["wikidata_id"] for r in final], ["Q1","Q2","Q3"])
 
+        self.assertEqual(self.rows("SELECT count(*) FROM authors"), [(3,)])
+
     def test_verified_zero_and_repeated_run(self):
+        schema.main()
         self.http.side_effect = [reply(response(binding(key="OL1A"))),
             reply({"docs":[{"key":"OL1A","ratings_count":0,"name":"Demo Q1"}]}),
             reply({"key":"/authors/OL1A","remote_ids":{"wikidata":"Q1"}}),
@@ -239,3 +251,63 @@ class Offline(unittest.TestCase):
         result = pipe.enrich([author],self.config)[0]
         self.assertEqual(result["identity_match_status"],"unmatched")
         self.assertEqual(self.http.call_count,1)
+
+    def rows(self, sql):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.db)) as db:
+            result = db.execute(sql).fetchall()
+            db.commit()
+            return result
+
+    def seed(self):
+        schema.main()
+        self.http.side_effect = [reply(response(binding())), reply({"docs":[]})]
+        return pipe.main()
+
+    def test_pipeline_rerun_preserves_status_and_history(self):
+        self.assertEqual(self.seed()["authors_added"], 1)
+        self.rows("UPDATE authors SET status='approved' WHERE wikidata_id='Q1'")
+        stats = pipe.main()
+        self.assertEqual(stats["authors_unchanged"], 1)
+        self.assertEqual(self.rows("SELECT status FROM authors"), [("approved",)])
+        for table in ("author_markets", "evidence", "evidence_events"):
+            self.assertEqual(self.rows(f"SELECT count(*) FROM {table}"), [(1,)])
+
+    def test_standalone_reimport_reuses_evidence(self):
+        self.seed()
+        stats = importer.main()
+        self.assertEqual(stats["evidence_reused"], 1)
+        self.assertEqual(stats["events_added"], 0)
+        self.assertEqual(self.rows("PRAGMA foreign_key_check"), [])
+
+    def test_bad_second_record_rolls_back_first_update(self):
+        self.seed()
+        path = self.folder / "authors_clean.json"
+        leads = json.loads(path.read_text(encoding="utf-8"))
+        original = self.rows("SELECT author_name FROM authors")
+        leads[0]["author_name"] = "Changed"
+        leads[0]["evidence"][0]["author_name"] = "Changed"
+        leads.append({"wikidata_id": "invalid"})
+        path.write_text(json.dumps(leads), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Invalid Wikidata ID"):
+            importer.main()
+        self.assertEqual(self.rows("SELECT author_name FROM authors"), original)
+        self.assertEqual(self.rows("SELECT count(*) FROM evidence_events"), [(1,)])
+        self.assertEqual(self.rows("SELECT count(*) FROM evidence"), [(1,)])
+
+    def test_missing_schema_then_recover_from_clean_file(self):
+        self.http.side_effect = [reply(response(binding())), reply({"docs":[]})]
+        with self.assertRaisesRegex(ValueError, "Missing tables"):
+            pipe.main()
+        schema.main()
+        self.assertEqual(importer.main()["authors_added"], 1)
+        self.assertEqual(self.http.call_count, 2)
+
+    def test_cleaning_failure_cannot_import_stale_json(self):
+        self.seed()
+        with patch.object(pipe, "run_cleaning", side_effect=ValueError("bad input")), \
+             patch.object(pipe, "persist_leads") as persist:
+            with self.assertRaisesRegex(ValueError, "bad input"):
+                pipe.main()
+            persist.assert_not_called()

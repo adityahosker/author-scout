@@ -14,12 +14,17 @@ def main():
     config = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8-sig"))
     path = ROOT / config["paths"]["processed"] / "authors_clean.json"
     leads = json.loads(path.read_text(encoding="utf-8-sig"))
+    print("Source:", path)
+    return persist_leads(leads, config)
+
+
+def persist_leads(leads, config):
+    """Shared transaction for the pipeline and standalone JSON import."""
     locales = {m["country"]: m["locale"] for m in config["markets"].values()}
     engine = build_engine()
     try:
         if engine.dialect.name != "sqlite" or engine.url.database in (None, "", ":memory:"):
-            raise ValueError("Step 4B expects file-backed SQLite")
-        print("Source:", path)
+            raise ValueError("Import expects file-backed SQLite")
         print("SQLite:", engine.url.database)
         if set(Base.metadata.tables) - set(inspect(engine).get_table_names()):
             raise ValueError("Missing tables. Run python -m src.database first")
@@ -35,6 +40,7 @@ def main():
         print("Changes:", stats)
         print("After:", after)
         print("Markets:", markets)
+        return stats
     finally:
         engine.dispose()
 

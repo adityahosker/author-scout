@@ -9,10 +9,12 @@ from pathlib import Path
 import requests
 import yaml
 from dotenv import load_dotenv
+from sqlalchemy.exc import SQLAlchemyError
 
 import openlibrary as ol
 from wikidata import discover_authors
 from cleaning import run_cleaning
+from database.import_leads import persist_leads
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -176,7 +178,16 @@ def main():
     print("STARTING DATA CLEANING")
     print("=" * 60)
 
-    run_cleaning(folder)
+    leads = run_cleaning(folder)
+
+    print("STARTING DATABASE IMPORT")
+    stats = persist_leads(leads, config)
+    print(f"Pipeline completed in {time.perf_counter()-start:.2f}s")
+    return stats
+
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SQLAlchemyError as exc:
+        raise SystemExit(f"Database error: {type(exc).__name__}. Check schema and access.") from None
