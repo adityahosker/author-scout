@@ -58,3 +58,6 @@ outreach:
 
 llm:
   model: "qwen3:1.7b"
+
+ranking:
+  batch_size: 10

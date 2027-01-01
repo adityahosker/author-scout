@@ -182,7 +182,16 @@ def main():
     leads = run_cleaning(folder)
 
     print("STARTING DATABASE IMPORT")
-    stats = persist_leads(leads, config)
+    if "ranking" in config:
+        # Direct script execution puts src/ on sys.path. Add its parent for package imports.
+        import sys
+        project = str(Path(__file__).resolve().parents[1])
+        if project not in sys.path:
+            sys.path.insert(0, project)
+        from src.production_rank import persist_ranked
+        stats = persist_ranked(leads, config, folder)
+    else:
+        stats = persist_leads(leads, config)
     publish_baseline(leads, folder)
     print(f"Pipeline completed in {time.perf_counter()-start:.2f}s")
     return stats
